@@ -35,6 +35,9 @@ migrate_working_dir/
 .pub/
 /build/
 
+# Fastforge packaging/distribution
+/dist/
+
 # Symbolication related
 app.*.symbols
 
