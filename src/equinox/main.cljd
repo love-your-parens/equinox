@@ -1,0 +1,210 @@
+(ns equinox.main
+  (:require ["package:flutter/material.dart" :as m]
+            [cljd.flutter :as f]
+            ["dart:io" :as io]))
+
+
+(defn- ^m/ColorScheme theme-colors
+  [context]
+  (-> m/Theme (.of context) .-colorScheme))
+
+
+;;; ## General App state
+
+(def errors (atom []))
+(def gamma (atom nil))
+(def default-temperature 6500) ; blue filter off
+(def temperature (atom nil))
+
+
+(defn error!
+  [error]
+  (swap! errors conj error))
+
+
+(defn read-gamma! []
+  (doto (io/Process.run "hyprctl" ["hyprsunset" "gamma"])
+    (.then (fn [^io/ProcessResult result]
+             (try
+               (let [g (int (double.parse (.-stdout result)))]
+                 (reset! gamma g))
+               (catch FormatException e
+                 (error!
+                  (str "Could not establish the current brightness level!\n" e)))
+               (catch Exception e
+                 (error! (str e))))))
+    (.catchError (fn [e] (error! (str e))))))
+
+(defn- *set-gamma!
+  [^int g]
+  (:pre [(<= 0 g 100)])
+  (doto (io/Process.run "hyprctl" ["hyprsunset" "gamma" (str g)])
+    (.then (fn [_] (reset! gamma g)))
+    (.catchError (fn [e] (error! e)))))
+
+(defn set-gamma!
+  [g]
+  (try (*set-gamma! g)
+       (catch Exception e
+         (error! e))))
+
+
+(defn read-temperature! []
+  (doto (io/Process.run "hyprctl" ["hyprsunset" "temperature"])
+    (.then (fn [^io/ProcessResult result]
+             (try
+               (let [t (int (double.parse (.-stdout result)))]
+                 (reset! temperature t))
+               (catch FormatException e
+                 (error!
+                  (str "Could not establish the current colour temperature!\n" e)))
+               (catch Exception e
+                 (error! (str e))))))
+    (.catchError (fn [e] (error! (str e))))))
+
+(defn- *set-temperature!
+  [^int t]
+  (:pre [(<= 1000 t 20000)])
+  (doto (io/Process.run "hyprctl" ["hyprsunset" "temperature" (str t)])
+    (.then (fn [_] (reset! temperature t)))
+    (.catchError (fn [e] (error! e)))))
+
+(defn set-temperature!
+  [t]
+  (try (*set-temperature! t)
+       (catch Exception e
+         (error! e))))
+
+(defn reset-temperature!
+  []
+  (doto (io/Process.run "hyprctl" ["hyprsunset" "identity"])
+    (.then (fn [_] (set-temperature! default-temperature)))
+    (.catchError (fn [e] (error! e)))))
+
+
+;;; ## App components
+
+(def error-widget
+  (f/widget
+   :watch [errs errors]
+   :when (seq errs)
+   :context ctx
+   :let [colors (theme-colors ctx)
+         ->text (fn [s] (m/Text s .style (m/TextStyle
+                                          .color (.-onErrorContainer colors))))]
+   :padding {:bottom 20}
+   (f/widget
+    (m/Container
+     .decoration
+     (m/BoxDecoration .border (m/Border.all .width 2
+                                            .color (.-onError colors))
+                      .color (.-errorContainer colors)
+                      .borderRadius (m/BorderRadius.circular 6.0)))
+    :padding {:vertical 20 :horizontal 20 :top 0}
+    m/Column
+    .children
+    (cons (f/widget m/Container :padding 10
+                    (m/Icon m/Icons.warning .color (.-onErrorContainer colors)))
+          (map ->text errs)))))
+
+
+(def brightness-slider-widget
+  (f/widget
+   :watch [current-gamma gamma]
+   :let [min-gamma 20]
+   (m/Column
+    .crossAxisAlignment m/CrossAxisAlignment.center
+    .children (concat
+               ;; Title row
+               [(m/Row .mainAxisAlignment m/MainAxisAlignment.center
+                       .children
+                       (concat [(m/Text "Brightness"
+                                        .style (m/TextStyle
+                                                .fontWeight m/FontWeight.w500
+                                                .fontSize 20))]
+                               (when-not current-gamma
+                                 [(m/Icon m/Icons.hourglass_empty_rounded)])))]
+               ;; Slider
+               (when current-gamma
+                 [(m/Row .mainAxisAlignment m/MainAxisAlignment.spaceBetween
+                         .children
+                         [(m/Container .padding (m/EdgeInsets.only .left 15)
+                                       .child (m/Icon m/Icons.brightness_low))
+                          (m/Text (str current-gamma)
+                                  .style (m/TextStyle .fontSize 18))
+                          (m/Container .padding (m/EdgeInsets.only .right 15)
+                                       .child (m/Icon m/Icons.brightness_high))])
+                  (m/Slider .min min-gamma
+                            .divisions (int (/ (- 100 min-gamma) 5))
+                            .max 100
+                            .value current-gamma
+                            .onChanged (fn [value] (set-gamma! (int value))))])))))
+
+
+(def color-temperature-slider-widget
+  (f/widget
+   :watch [current-temp temperature]
+   :let [min-temperature 5000
+         max-temperature default-temperature
+         step 100
+         steps (int (/ (- max-temperature min-temperature) step))]
+   (m/Column
+    .crossAxisAlignment m/CrossAxisAlignment.center
+    .children (concat
+               ;; Title row
+               [(m/Row .mainAxisAlignment m/MainAxisAlignment.center
+                       .children
+                       (concat [(m/Text "Colour Temperature"
+                                        .style (m/TextStyle
+                                                .fontWeight m/FontWeight.w500
+                                                .fontSize 20))]
+                               (when-not current-temp
+                                 [(m/Icon m/Icons.hourglass_empty_rounded)])))]
+               ;; Slider
+               (when current-temp
+                 [(m/Row .mainAxisAlignment m/MainAxisAlignment.spaceBetween
+                         .children
+                         [(m/Container .padding (m/EdgeInsets.only .left 15)
+                                       .child (m/Icon m/Icons.dark_mode))
+                          (m/Text (str current-temp)
+                                  .style (m/TextStyle .fontSize 18))
+                          (m/Container .padding (m/EdgeInsets.only .right 15)
+                                       .child (m/Icon m/Icons.light_mode))])
+                  (m/Slider .min min-temperature
+                            .max max-temperature
+                            .divisions steps
+                            .value current-temp
+                            .onChanged (fn [value] (set-temperature! (int value))))
+                  (m/ElevatedButton .onPressed reset-temperature!
+                                    .child (m/Text "Reset"))])))))
+
+;;; ## App bootstrapping
+
+(def app-theme
+  (m/ThemeData
+   .useMaterial3 true
+   .fontFamily "Barlow"
+   .colorScheme (m/ColorScheme.fromSeed
+                 .seedColor m/Colors.indigo
+                 .brightness (m/Brightness.dark))))
+
+
+(defn bootstrap!
+  []
+  (read-gamma!)
+  (read-temperature!))
+
+
+(defn main []
+  (bootstrap!)
+  (f/run
+   (m/Title .title "Equinox" .color m/Colors.indigo)
+   (m/MaterialApp .theme app-theme)
+   .home
+   m/Scaffold
+   .body
+   (m/ListView .padding (m/EdgeInsets.all 12))
+   .children
+   [error-widget
+    brightness-slider-widget
+    color-temperature-slider-widget]))

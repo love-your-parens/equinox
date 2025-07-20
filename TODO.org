@@ -1,0 +1,19 @@
+#+title: TODO
+
+* TODO Roadmap
+** Necessities
+- General docs
+- Build/deployment procedure
+** Fixes
+** Features
+- Theme controls
+- Automatic temperature adjustment
+  - May require a server/daemon
+- ~hyprsunset~ service recovery (one button re/start)
+  - use systemctl
+    - probe via is-active
+    - start automatically, or prompt user intervention (one-button start?)
+** Maybes
+- Themeing support
+  - Loading the current primary colour should suffice
+- Socket IPC instead of shell IPC
